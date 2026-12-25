@@ -19,15 +19,12 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Use clean client merge preview for the installer
-        if: matrix.task == 'client-dev'
-        run: git checkout --detach ff31b3fb283c7efc4634b273c560666a1206ab27
       - name: Configure native download caches before dependency installation
         shell: bash
         run: |
@@ -49,24 +46,24 @@ jobs:
         run: npm ci --prefer-offline --no-audit --no-fund --timing --logs-dir "${{ runner.temp }}/npm-timings"
       - name: Verify official Windows CUA payload before build
         run: npm run cua:windows:verify
-      - run: npm run build
+      - run: npx --no-install electron-vite build
       - id: types
         run: npm run typecheck
-      - name: Diagnose original on Windows
+      - name: Test bounded on Windows
         if: "!cancelled() && steps.types.outcome == 'success'"
         timeout-minutes: 3
         env:
-          HAND_PROBE: original
+          HAND_PROBE: bounded
         run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'
-      - name: Diagnose sync on Windows
+      - name: Test focused on Windows
         if: "!cancelled() && steps.types.outcome == 'success'"
         timeout-minutes: 3
         env:
-          HAND_PROBE: sync
+          HAND_PROBE: focused
         run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'
-      - name: Diagnose drive on Windows
+      - name: Test all on Windows
         if: "!cancelled() && steps.types.outcome == 'success'"
         timeout-minutes: 3
         env:
-          HAND_PROBE: drive
+          HAND_PROBE: all
         run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'

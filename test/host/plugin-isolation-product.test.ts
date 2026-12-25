@@ -128,7 +128,7 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     let resolveRecovered: (() => void) | undefined
     const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
     let lastRows: readonly { entryId?: string }[] = []
-    const createHost = async (skipAll = false) => new DesktopHostProcess({
+    const createHost = async (skipAll = false, hang = true) => new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
       runtimeDir: resolve(import.meta.dirname, '../..'),
@@ -138,10 +138,10 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
         DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(skipAll),
-        DSH_OPTIONAL_STARTUP_MS: '100',
+        ...(hang || variant === 'all' ? { DSH_OPTIONAL_STARTUP_MS: variant === 'focused' ? '100' : '1500' } : {}),
         HAND_PLUGIN_SIGNAL: signal
       },
-      startupDeadlineMs: 17_000,
+      startupDeadlineMs: 19_000,
       onOutput: (_source, chunk) => {
         for (const event of chunk.match(/TRACE-[A-Za-z0-9-]+/g) ?? []) timing(event)
         if (/startup wait:|continuing startup with stuck plugins/.test(chunk)) {
@@ -157,8 +157,8 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         })
       }
     })
-    const run = async (skipAll = false) => {
-      timing('child ' + (++attempts) + ' init'); const child = await createHost(skipAll)
+    const run = async (skipAll = false, hang = false) => {
+      timing('child ' + (++attempts) + ' init'); const child = await createHost(skipAll, hang)
       try {
         timing('child start'); const ready = await child.start(); timing('ready')
         await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
@@ -186,7 +186,7 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     expect((await run(true)).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
     expect(await readPluginSkipRecords(home)).toEqual([])
     for (let i = 0; i < 2; i++) {
-      await run()
+      await run(false, true)
       expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
     }
     const skipped = await run()

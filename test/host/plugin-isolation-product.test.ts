@@ -91,12 +91,7 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
 }, 45_000)
 
 it('clears late activation and skips a repeatedly stuck hand-written row until retry', async () => {
-  const variant = process.env.HAND_PROBE
-  console.log("MEASURE variant", variant)
-  const started = Date.now()
-  const timing = (event: string) => console.log('MEASURE', Date.now()-started, event)
-  let attempts = 0
-  const home = await mkdtemp(join(variant === 'drive' ? resolve(process.cwd(), '..') : tmpdir(), 'desktop-hand-row-'))
+  const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
   const signal = join(home, 'hand-plugin.ready')
@@ -118,17 +113,16 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       name: 'hand-plugin', version: '1.0.0', type: 'module', exports: './index.mjs'
     }))
     await writeFile(join(plugin, 'index.mjs'), [
-      "process.stderr.write('TRACE-module\\n')",
       "import { access } from 'node:fs/promises'",
       "while (true) { try { await access(process.env.HAND_PLUGIN_SIGNAL); break } catch { await new Promise(resolve => setTimeout(resolve, 10)) } }",
-      "process.stderr.write('TRACE-load\\n')",
-      "export function apply() { process.stderr.write('TRACE-apply\\n') }", ''
+      'export function apply() {}', ''
     ].join('\n'))
     const patch = await writeDesktopProductPatch(home)
     let resolveRecovered: (() => void) | undefined
     const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
     let lastRows: readonly { entryId?: string }[] = []
-    const createHost = async (skipAll = false, hang = true) => new DesktopHostProcess({
+    type Launch = 'hang' | 'skip-once' | 'normal'
+    const createHost = async (launch: Launch) => new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
       runtimeDir: resolve(import.meta.dirname, '../..'),
@@ -137,16 +131,11 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       profile: 'desktop',
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
-        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(skipAll),
-        ...(hang || variant === 'all' ? { DSH_OPTIONAL_STARTUP_MS: variant === 'focused' ? '100' : '1500' } : {}),
+        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(launch === 'skip-once'),
+        // The budget is shared by all plugins, including HMR during Windows startup.
+        // Shorten it only for launches that deliberately leave the import pending.
+        ...(launch === 'hang' ? { DSH_OPTIONAL_STARTUP_MS: '1500' } : {}),
         HAND_PLUGIN_SIGNAL: signal
-      },
-      startupDeadlineMs: 19_000,
-      onOutput: (_source, chunk) => {
-        for (const event of chunk.match(/TRACE-[A-Za-z0-9-]+/g) ?? []) timing(event)
-        if (/startup wait:|continuing startup with stuck plugins/.test(chunk)) {
-          timing('Host waiting on startup; fixture row in diagnostic: ' + chunk.includes('hand-plugin-row'))
-        }
       },
       onPluginStatus: (rows, active) => {
         void controller.publish(rows, active, () => {}).then(() => {
@@ -157,19 +146,19 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         })
       }
     })
-    const run = async (skipAll = false, hang = false) => {
-      timing('child ' + (++attempts) + ' init'); const child = await createHost(skipAll, hang)
+    const run = async (launch: Launch) => {
+      const child = await createHost(launch)
       try {
-        timing('child start'); const ready = await child.start(); timing('ready')
+        const ready = await child.start()
         await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
         return ready
       } finally {
-        timing('child stopping'); await child.stop(); timing('child stopped')
+        await child.stop()
       }
     }
-    const host = await createHost()
+    const host = await createHost('hang')
     try {
-      timing('first start'); const ready = await host.start(); timing('first ready')
+      const ready = await host.start()
       await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
       expect(ready.pluginFailures).toEqual(expect.arrayContaining([expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' })]))
       await controller.enterWorkspace()
@@ -179,25 +168,22 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       expect(await readPluginSkipRecords(home)).toEqual([])
       expect(lastRows.some(row => row.entryId === 'hand-plugin-row')).toBe(false)
     } finally {
-      timing('first stopping'); await host.stop(); timing('first stopped')
+      await host.stop()
     }
     await rm(signal)
     const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
-    expect((await run(true)).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
+    expect((await run('skip-once')).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
     expect(await readPluginSkipRecords(home)).toEqual([])
     for (let i = 0; i < 2; i++) {
-      await run(false, true)
+      await run('hang')
       expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
     }
-    const skipped = await run()
+    const skipped = await run('normal')
     expect(skipped.pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', isolationOnly: true }))
     expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
     expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
     await writeFile(signal, '')
-    if (variant === 'sync') {
-      await writeFile(join(plugin, 'index.mjs'), "export function apply() { process.stderr.write('TRACE-sync\\n') }")
-    }
-    expect((await run()).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
+    expect((await run('normal')).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
     expect(await readPluginSkipRecords(home)).toEqual([])
   } finally {
     await rm(home, { recursive: true, force: true })

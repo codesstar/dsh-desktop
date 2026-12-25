@@ -37,7 +37,6 @@ export function packageManagerEnvironment(
 async function main(): Promise<void> {
   // The diagnostic contract brands this startup UUID; randomUUID already returns that shape.
   const runId = randomUUID() as PluginOperationRunId
-  process.stderr.write('TRACE-STAGE-0\n')
   const authentication = receiveDesktopSecret(process)
   sendIpc({ type: 'starting', runId }, error => { if (error !== null) authentication.dispose() })
   let secret: string
@@ -50,7 +49,6 @@ async function main(): Promise<void> {
     if (process.connected) process.disconnect()
     return
   }
-  process.stderr.write('TRACE-STAGE-1\n')
   const runtimeDir = process.argv[2]
   const projectDir = process.argv[3]
   if (runtimeDir === undefined || projectDir === undefined) {
@@ -66,7 +64,6 @@ async function main(): Promise<void> {
   registerOfficeEngineResolution(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'))
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const name = profileName()
-  process.stderr.write('TRACE-STAGE-2\n')
   const profile = loadHostProfile(name, projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
   const packageManager = process.argv[5] === undefined ? undefined : {
@@ -74,7 +71,6 @@ async function main(): Promise<void> {
     args: ['--expose-internals', process.argv[5]],
     env: packageManagerEnvironment(process.env, process.execPath, process.argv[6] ?? '')
   }
-  process.stderr.write('TRACE-STAGE-3\n')
   const application = runHostProfile(runtimeDir, {
     environment: loadLayeredEnv('dsh'),
     profile: name,
@@ -157,9 +153,7 @@ async function main(): Promise<void> {
   authentication.signal.addEventListener('abort', onAuthenticationEnd, { once: true })
   if (authentication.signal.aborted) onAuthenticationEnd()
   process.once('disconnect', () => { void stop() })
-  process.stderr.write('TRACE-STAGE-4\n')
   const { ctx } = await application
-  process.stderr.write('TRACE-STAGE-5\n')
   inspectQuit = installDesktopQuitInspection(quitInspectionHost(ctx))
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
@@ -170,7 +164,6 @@ async function main(): Promise<void> {
   installOperationDiagnostics(pluginOperationHost(ctx), async record => {
     await send({ type: 'plugin-operation', record })
   }, 32, runId)
-  process.stderr.write('TRACE-STAGE-6\n')
   const collectInjections = await authenticateDesktopHost(ctx, secret)
   const injections = collectInjections()
   process.on('message', (message: unknown) => {
@@ -186,7 +179,6 @@ async function main(): Promise<void> {
   })
   if (!canPublish()) return
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
-  process.stderr.write('TRACE-STAGE-7\n')
   const enabledPlugins = await enabledPluginIds(ctx)
   if (!canPublish()) return
   const status = createPluginFailureStatus([
@@ -194,7 +186,6 @@ async function main(): Promise<void> {
     ...skippedBundleFailures(profile.skippedBundles)
   ], names => readFailureBundles(projectDir, names))
   let monitor: ReturnType<typeof watchPluginFailures> | undefined
-  process.stderr.write('TRACE-STAGE-8\n')
   const activations = watchPluginActivations(ctx, row => monitor?.activated(row), (entryName, entryId) => {
     return installedPluginActivation(projectDir, entryName, entryId)
   })
@@ -203,9 +194,7 @@ async function main(): Promise<void> {
     activations.observe(inactive)
     return status.collect(inactiveEntryFailures(inactive))
   }
-  process.stderr.write('TRACE-STAGE-9\n')
   const pluginFailures = await collectFailures()
-  process.stderr.write('TRACE-STAGE-10\n')
   sendIpc({
     type: 'ready',
     url,
@@ -215,7 +204,6 @@ async function main(): Promise<void> {
     pluginActivations: activations.initial(),
     ...(pluginFailures.length === 0 ? {} : { pluginFailures })
   })
-  process.stderr.write('TRACE-STAGE-11\n')
   monitor = watchPluginFailures(status, pluginFailures, collectFailures, (next, pluginActivations) => {
     if (canPublish()) sendIpc({ type: 'plugin-status', pluginActivations, ...(next.length === 0 ? {} : { pluginFailures: next }) })
   })

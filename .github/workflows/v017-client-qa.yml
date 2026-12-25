@@ -49,21 +49,9 @@ jobs:
       - run: npx --no-install electron-vite build
       - id: types
         run: npm run typecheck
-      - name: Test bounded on Windows
+
+      - name: Test exact candidate on Windows in serial mode
+        run: npx --no-install vitest run --mode windows-serial test/host/plugin-isolation-product.test.ts --reporter=verbose
+      - name: Test candidate again on its own
         if: "!cancelled() && steps.types.outcome == 'success'"
-        timeout-minutes: 3
-        env:
-          HAND_PROBE: bounded
-        run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'
-      - name: Test focused on Windows
-        if: "!cancelled() && steps.types.outcome == 'success'"
-        timeout-minutes: 3
-        env:
-          HAND_PROBE: focused
-        run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'
-      - name: Test all on Windows
-        if: "!cancelled() && steps.types.outcome == 'success'"
-        timeout-minutes: 3
-        env:
-          HAND_PROBE: all
         run: npx --no-install vitest run test/host/plugin-isolation-product.test.ts --reporter=verbose -t 'clears late activation'

@@ -91,10 +91,12 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
 }, 45_000)
 
 it('clears late activation and skips a repeatedly stuck hand-written row until retry', async () => {
+  const variant = process.env.HAND_PROBE
+  console.log("MEASURE variant", variant)
   const started = Date.now()
   const timing = (event: string) => console.log('MEASURE', Date.now()-started, event)
   let attempts = 0
-  const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
+  const home = await mkdtemp(join(variant === 'drive' ? resolve(process.cwd(), '..') : tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
   const signal = join(home, 'hand-plugin.ready')
@@ -116,9 +118,11 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       name: 'hand-plugin', version: '1.0.0', type: 'module', exports: './index.mjs'
     }))
     await writeFile(join(plugin, 'index.mjs'), [
+      "process.stderr.write('TRACE-module\\n')",
       "import { access } from 'node:fs/promises'",
       "while (true) { try { await access(process.env.HAND_PLUGIN_SIGNAL); break } catch { await new Promise(resolve => setTimeout(resolve, 10)) } }",
-      'export function apply() {}', ''
+      "process.stderr.write('TRACE-load\\n')",
+      "export function apply() { process.stderr.write('TRACE-apply\\n') }", ''
     ].join('\n'))
     const patch = await writeDesktopProductPatch(home)
     let resolveRecovered: (() => void) | undefined
@@ -137,7 +141,9 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         DSH_OPTIONAL_STARTUP_MS: '100',
         HAND_PLUGIN_SIGNAL: signal
       },
+      startupDeadlineMs: 17_000,
       onOutput: (_source, chunk) => {
+        for (const event of chunk.match(/TRACE-[A-Za-z0-9-]+/g) ?? []) timing(event)
         if (/startup wait:|continuing startup with stuck plugins/.test(chunk)) {
           timing('Host waiting on startup; fixture row in diagnostic: ' + chunk.includes('hand-plugin-row'))
         }
@@ -188,6 +194,9 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
     expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
     await writeFile(signal, '')
+    if (variant === 'sync') {
+      await writeFile(join(plugin, 'index.mjs'), "export function apply() { process.stderr.write('TRACE-sync\\n') }")
+    }
     expect((await run()).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
     expect(await readPluginSkipRecords(home)).toEqual([])
   } finally {

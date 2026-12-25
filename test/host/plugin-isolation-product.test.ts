@@ -91,6 +91,9 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
 }, 45_000)
 
 it('clears late activation and skips a repeatedly stuck hand-written row until retry', async () => {
+  const started = Date.now()
+  const timing = (event: string) => console.log('MEASURE', Date.now()-started, event)
+  let attempts = 0
   const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
@@ -134,6 +137,11 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         DSH_OPTIONAL_STARTUP_MS: '100',
         HAND_PLUGIN_SIGNAL: signal
       },
+      onOutput: (_source, chunk) => {
+        if (/startup wait:|continuing startup with stuck plugins/.test(chunk)) {
+          timing('Host waiting on startup; fixture row in diagnostic: ' + chunk.includes('hand-plugin-row'))
+        }
+      },
       onPluginStatus: (rows, active) => {
         void controller.publish(rows, active, () => {}).then(() => {
           if (active.some(row => row.entryId === 'hand-plugin-row')) {
@@ -144,18 +152,18 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       }
     })
     const run = async (skipAll = false) => {
-      const child = await createHost(skipAll)
+      timing('child ' + (++attempts) + ' init'); const child = await createHost(skipAll)
       try {
-        const ready = await child.start()
+        timing('child start'); const ready = await child.start(); timing('ready')
         await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
         return ready
       } finally {
-        await child.stop()
+        timing('child stopping'); await child.stop(); timing('child stopped')
       }
     }
     const host = await createHost()
     try {
-      const ready = await host.start()
+      timing('first start'); const ready = await host.start(); timing('first ready')
       await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
       expect(ready.pluginFailures).toEqual(expect.arrayContaining([expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' })]))
       await controller.enterWorkspace()
@@ -165,7 +173,7 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       expect(await readPluginSkipRecords(home)).toEqual([])
       expect(lastRows.some(row => row.entryId === 'hand-plugin-row')).toBe(false)
     } finally {
-      await host.stop()
+      timing('first stopping'); await host.stop(); timing('first stopped')
     }
     await rm(signal)
     const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
